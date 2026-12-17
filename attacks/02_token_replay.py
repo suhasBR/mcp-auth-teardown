@@ -133,7 +133,9 @@ async def main():
 
     try:
         http = httpx.AsyncClient(headers={"Authorization": f"Bearer {CAPTURED_TOKEN}"})
-        async with streamable_http_client(SERVER_URL, http_client=http) as (read, write, _):
+        async with streamable_http_client(SERVER_URL, http_client=http) as _streams:
+            # mcp SDK 1.x yields (read, write, session_id); 2.x yields (read, write)
+            read, write = _streams[0], _streams[1]
             async with ClientSession(read, write) as session:
                 await session.initialize()
 

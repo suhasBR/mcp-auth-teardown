@@ -63,7 +63,7 @@ def summary():
     print(f"{'=' * 62}{RESET}")
     print(f"""
                Attack #1    Attack #2    Attack #3    Attack #4
-               Key Replay   Tkn Replay   Cross-Aud    Conf.Dep.
+               Key Replay   Tkn Replay   Cross-Aud    User Imp.
                ───────────  ───────────  ───────────  ───────────
 Server #1      {RED}✗ BREACH{RESET}    {RED}✗ BREACH{RESET}      N/A         {RED}✗ BREACH{RESET}
  (API Key)

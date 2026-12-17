@@ -9,7 +9,7 @@ Auth0 client credentials. It only validates incoming JWTs (issued by Auth0)
 and enforces claims. Token issuance is entirely the agent host's problem.
 
 This separates concerns correctly:
-- **Agent host** → runs PKCE flow, holds refresh token, manages consent
+- **Agent host** → registers with Auth0 using a Client ID Metadata Document (CIMD), runs the PKCE flow, holds the refresh token, manages consent
 - **MCP server** → validates tokens, enforces scopes and sub binding, logs
 
 ## The RFC 8693 layer (token exchange / on-behalf-of)
@@ -34,8 +34,10 @@ This is what enterprise security reviews approve.
 
 ## Auth0 resources needed
 
-- API: `api://payment-agent-v3`
+- Auth for MCP enabled, with the Resource Parameter Compatibility Profile turned on (Settings → Advanced)
+- API: identifier `http://127.0.0.1:8003/mcp`, which must equal the resource URL Server #3 logs at startup (`Auth0MCPProvider` binds `aud` to it)
 - Scopes: `payments:read`, `payments:write`, `payments:cancel`
+- Client: registered with a CIMD document you host and a tenant admin approves (see `../setup/README.md`)
 - Token exchange enabled on the Auth0 tenant (Enterprise feature or Actions workaround)
 
 ## Files to create

@@ -121,8 +121,9 @@ conflated informally.
 Server #3 in this repo?** No — and not because Server #3 has a control
 that blocks it. Server #3 never satisfies precondition (1): it holds
 zero Auth0 credentials and never acts as an OAuth client with a static
-`client_id` toward Auth0. The MCP client talks to Auth0 directly via
-`RemoteAuthProvider`'s discovery metadata. The vulnerable architecture
+`client_id` toward Auth0. The MCP client registers with Auth0 directly
+(using a Client ID Metadata Document) and signs the user in through the
+discovery metadata `Auth0MCPProvider` publishes. The vulnerable architecture
 simply isn't present, so the attack has no surface to land on — a
 stronger and more accurate claim than "Server #3 blocks it."
 

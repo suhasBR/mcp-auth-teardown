@@ -39,14 +39,18 @@ def check_sub(token: AccessToken | None, user_id: str) -> dict | None:
     expected_sub = USERS.get(user_id, {}).get("auth0_sub", "")
 
     if not expected_sub:
-        # auth0_sub not yet filled in data.py — warn and allow (dev mode).
-        # In production, treat a missing mapping as a hard rejection.
+        # Fail closed: a user with no auth0_sub mapping cannot be acted on at
+        # all. Skipping the check here would let any signed-in user act as them.
         log.warning(
-            "SECURITY | auth0_sub not configured for user_id=%s — sub binding skipped. "
-            "Fill in data.py to enforce.",
-            user_id,
+            "SECURITY | no auth0_sub mapping for user_id=%s | token_sub=%s | REJECTED",
+            user_id, token_sub,
         )
-        return None
+        return {
+            "error": (
+                f"Unauthorized: no Auth0 identity is mapped to user '{user_id}'. "
+                f"Add their auth0_sub to data.py before this user can be acted on."
+            )
+        }
 
     if token_sub != expected_sub:
         log.warning(

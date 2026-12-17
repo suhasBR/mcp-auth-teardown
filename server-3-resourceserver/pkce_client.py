@@ -1,12 +1,19 @@
 """
 Token capture helper for Server #3.
 
-Triggers a PKCE + DCR flow against Server #3. The server's DemoBearerCapture
-middleware intercepts the Auth0 JWT and writes it to tokens.env automatically.
+Runs the Auth for MCP client flow against Server #3. The client identifies
+itself to Auth0 with a Client ID Metadata Document (CIMD), the user signs in
+with an OAuth 2.1 authorization-code flow that uses PKCE, and the resulting
+Auth0 JWT is presented to Server #3. The server's DemoBearerCapture
+middleware intercepts that JWT and writes it to tokens.env automatically.
 Also prints the token's sub claim so you can paste it into data.py.
 
-Auth0 prerequisite: connection must be domain-level and the Server 3 API
-must allow third-party apps (User-delegated Access → Allow).
+Prerequisites:
+  - CIMD_CLIENT_METADATA_URL in .env: the public HTTPS URL where you host your
+    CIMD document (template: client.example.json, steps: setup/README.md)
+  - Dynamic CIMD registration is enabled on the tenant, so Auth0 registers the
+    client on the first authorization request (no admin step beforehand)
+  - The tenant and API setup listed in server.py's docstring
 
 Run (with Server #3 running):
     cd server-3-resourceserver/
@@ -17,12 +24,19 @@ Run (with Server #3 running):
 import asyncio
 import base64
 import json
+import os
 import sys
 from pathlib import Path
 
+from dotenv import load_dotenv
 from fastmcp import Client
+from fastmcp.client.auth import OAuth
+
+load_dotenv()
 
 SERVER_URL = "http://127.0.0.1:8003/mcp"
+CIMD_URL = os.getenv("CIMD_CLIENT_METADATA_URL", "")
+CALLBACK_PORT = int(os.getenv("CIMD_CALLBACK_PORT", "8765"))
 TOKENS_ENV = Path(__file__).parent.parent / "tokens.env"
 
 
@@ -36,11 +50,23 @@ def _decode_claims(token: str) -> dict:
 
 
 async def main():
-    print(f"\nConnecting to {SERVER_URL} (Auth0 PKCE + DCR flow)...")
+    if not CIMD_URL:
+        sys.exit(
+            "CIMD_CLIENT_METADATA_URL is not set.\n"
+            "Host your CIMD document over HTTPS (template: client.example.json),\n"
+            "have a tenant admin approve it in Auth0, then set\n"
+            "CIMD_CLIENT_METADATA_URL in .env. Steps: setup/README.md"
+        )
+
+    print(f"\nConnecting to {SERVER_URL} (Auth0 CIMD + PKCE flow)...")
+    print(f"Client ID Metadata Document: {CIMD_URL}")
     print("A browser window will open for Auth0 login.\n")
 
     try:
-        async with Client(SERVER_URL, auth="oauth") as client:
+        # Auth0 requires an exact redirect URI, so the port is pinned here and
+        # must match the redirect_uris entry in the hosted CIMD document.
+        oauth = OAuth(client_metadata_url=CIMD_URL, callback_port=CALLBACK_PORT)
+        async with Client(SERVER_URL, auth=oauth) as client:
             result = await client.call_tool("list_payments", {"user_id": "alice"})
             print(f"Tool call succeeded: {result.data.get('user_id')} — {len(result.data.get('payments', []))} payments\n")
     except Exception as exc:
@@ -62,6 +88,7 @@ async def main():
             print(f"✓ ALICE_AUTH0_TOKEN written to tokens.env")
             print(f"  sub : {claims.get('sub', '?')}  ← paste into server-3-resourceserver/data.py")
             print(f"  aud : {claims.get('aud', '?')}")
+            print(f"  azp : {claims.get('azp', '?')}  ← the client Auth0 issued this to; confirm in the Auth0 dashboard that it is your CIMD client")
             print(f"  exp : lifetime {claims.get('exp',0) - claims.get('iat',0)}s")
         else:
             print(f"[!] Token not found in tokens.env — check server-3 logs for DEMO | auth0_token=")

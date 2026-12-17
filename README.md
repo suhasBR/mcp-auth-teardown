@@ -22,7 +22,7 @@ They have different threat models, different blast radii, and different answers 
 |--------|-------------|-----------------|
 | `server-1-apikey/` | Static hardcoded API key | One leak = unlimited impersonation of any user, forever |
 | `server-2-proxy/` | FastMCP auth-proxy (M2M) | Server holds the credential; audit log loses the user |
-| `server-3-resourceserver/` | Auth0 resource server + PKCE + RFC 8693 | No credentials on the server; every action attributed to a human |
+| `server-3-resourceserver/` | Auth0 resource server (Auth for MCP, CIMD) + RFC 8693 | No credentials on the server; every action attributed to a human |
 
 ## Use case
 
@@ -94,7 +94,7 @@ Then follow the individual server READMEs.
 │   └── .env.example
 ├── server-2-proxy/                # FastMCP auth-proxy with Auth0 M2M
 │   └── README.md                  # (implementation: author)
-├── server-3-resourceserver/       # Auth0 resource server + PKCE + RFC 8693
+├── server-3-resourceserver/       # Auth0 resource server (Auth for MCP, CIMD) + RFC 8693
 │   └── README.md                  # (implementation: author)
 ├── attacks/                       # Misbehaving clients — the blog post's evidence
 │   ├── 01_leaked_key_replay.py    # ← Working now

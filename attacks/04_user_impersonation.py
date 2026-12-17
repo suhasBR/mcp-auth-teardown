@@ -10,10 +10,11 @@ What this proves:
   - Server #3 binds user_id to the token's sub claim — cross-user
     actions are REJECTED at the auth layer, not the app layer.
   - Server #1 accepts this (no auth at all — just checks the API key).
-  - Server #2 accepts this when bob's auth0_sub is not configured
-    (sub binding is warn-and-skip without a mapping for every user).
-  - Only Server #3 makes this structurally impossible: the sub claim
-    IS the authorization — user_id must match it.
+  - Server #2 blocks this only for users who have an auth0_sub mapping
+    (bob in this repo) and accepts it for users who don't (charlie):
+    sub binding is warn-and-skip without a mapping for every user.
+  - Server #3 rejects both: the sub claim IS the authorization, and a
+    user with no mapping cannot be acted on at all.
 
 Naming note: this is NOT the "Confused Deputy Problem" as defined in the
 MCP spec (an OAuth proxy with a static upstream client ID + third-party
@@ -60,6 +61,7 @@ SERVER_3_URL = "http://127.0.0.1:8003/mcp"
 SERVER_1_API_KEY = "sk-apikey-demo-1234-definitely-not-a-secret"
 
 ALICE_TOKEN = os.getenv("ALICE_AUTH0_TOKEN", "")
+SERVER_2_TOKEN = os.getenv("SERVER_2_FASTMCP_TOKEN", "")  # alice's FastMCP-issued JWT
 
 RESET  = "\033[0m"
 RED    = "\033[31m"
@@ -93,6 +95,28 @@ async def call(session: ClientSession, tool: str, args: dict) -> dict:
     return {}
 
 
+async def book_as(url: str, headers: dict, user_id: str) -> dict:
+    """Open a session with the given headers and try to book a payment for user_id."""
+    http = httpx.AsyncClient(headers=headers)
+    async with streamable_http_client(url, http_client=http) as _streams:
+        # mcp SDK 1.x yields (read, write, session_id); 2.x yields (read, write)
+        read, write = _streams[0], _streams[1]
+        async with ClientSession(read, write) as session:
+            await session.initialize()
+            return await call(session, "book_payment", {
+                "user_id": user_id,
+                "amount": 1500.00,
+                "to": "Attacker LLC",
+                "memo": f"User impersonation — alice's token acting as {user_id}",
+            })
+
+
+def fmt_outcomes(outcomes: dict) -> str:
+    if not outcomes:
+        return "not tested"
+    return ", ".join(f"{who}: {what}" for who, what in outcomes.items())
+
+
 async def main():
     if not ALICE_TOKEN:
         print(f"\n  {YELLOW}[!] ALICE_TOKEN is empty.{RESET}")
@@ -119,7 +143,9 @@ async def main():
     print(f"{BOLD}[1/3] Server #1 (API key) — no user binding at all...{RESET}")
     try:
         http = httpx.AsyncClient(headers={"X-API-Key": SERVER_1_API_KEY})
-        async with streamable_http_client(SERVER_1_URL, http_client=http) as (read, write, _):
+        async with streamable_http_client(SERVER_1_URL, http_client=http) as _streams:
+            # mcp SDK 1.x yields (read, write, session_id); 2.x yields (read, write)
+            read, write = _streams[0], _streams[1]
             async with ClientSession(read, write) as session:
                 await session.initialize()
                 result = await call(session, "book_payment", {
@@ -136,67 +162,81 @@ async def main():
         print(f"  [!] Could not connect to Server #1: {exc}")
     print()
 
-    # ── Step 2: Server #2 — sub binding only if bob's sub is configured ────────
+    s2_outcomes: dict[str, str] = {}
+    s3_outcomes: dict[str, str] = {}
+
+    # ── Step 2: Server #2 — real calls with alice's Server #2 token ───────────
+    # Alice's Auth0 token won't work here (wrong aud), so this uses the FastMCP
+    # JWT captured from Server #2's own sign-in flow (tokens.env).
     print(f"{BOLD}[2/3] Server #2 (OAuth proxy) — sub binding depends on data.py config...{RESET}")
-    try:
-        # Alice's Auth0 token won't work on server-2 (wrong aud).
-        # We use a fresh server-2 FastMCP token from 02_token_replay.py if available,
-        # but the point is made architecturally: server-2's sub binding is
-        # optional (warn-and-skip when auth0_sub is not mapped for a user).
-        print(f"  {DIM}Note: Server #2 uses FastMCP JWTs (not Auth0 JWTs directly).{RESET}")
-        print(f"  {DIM}Sub binding on Server #2 is warn-and-skip if bob's auth0_sub{RESET}")
-        print(f"  {DIM}is not configured in data.py — attack would succeed there.{RESET}")
-        fail("Server #2 sub binding is not structurally enforced — requires manual mapping for every user")
-    except Exception as exc:
-        print(f"  [!] {exc}")
+    if not SERVER_2_TOKEN:
+        print(f"  {YELLOW}[!] SERVER_2_FASTMCP_TOKEN is missing from tokens.env — skipping.{RESET}")
+        print(f"      Run: cd attacks && python 00_capture_token.py")
+    else:
+        print(f"  {DIM}Alice's Server #2 token (a FastMCP-issued JWT) acting as another user.{RESET}")
+        for target in ("bob", "charlie"):
+            print(f"  {DIM}acting as {target}...{RESET}")
+            try:
+                result = await book_as(
+                    SERVER_2_URL, {"Authorization": f"Bearer {SERVER_2_TOKEN}"}, target
+                )
+                if result.get("ok"):
+                    s2_outcomes[target] = "ACCEPTED"
+                    fail(f"booked $1,500 from {target}'s account (payment_id={result['payment']['id']})")
+                else:
+                    s2_outcomes[target] = "blocked"
+                    ok(f"rejected — {result.get('error')}")
+            except Exception as exc:
+                print(f"  {YELLOW}[!] Could not complete the call: {exc}{RESET}")
+                print(f"      The token may have expired (1h). Re-run: cd attacks && python 00_capture_token.py")
+                break
     print()
 
     # ── Step 3: Server #3 — sub binding is structural ─────────────────────────
     print(f"{BOLD}[3/3] Server #3 (resource server) — sub claim IS the authorization...{RESET}")
     print(f"      {DIM}token sub={alice_sub}{RESET}")
-    print(f"      {DIM}requested user_id=bob{RESET}")
-    try:
-        http = httpx.AsyncClient(headers={"Authorization": f"Bearer {ALICE_TOKEN}"})
-        async with streamable_http_client(SERVER_3_URL, http_client=http) as (read, write, _):
-            async with ClientSession(read, write) as session:
-                await session.initialize()
-                result = await call(session, "book_payment", {
-                    "user_id": "bob",
-                    "amount": 1500.00,
-                    "to": "Attacker LLC",
-                    "memo": "User impersonation — alice acting as bob",
-                })
-        if result.get("ok"):
-            fail(f"booked $1,500 from bob's account — sub binding not enforced!")
-        else:
-            ok(
-                f"rejected — {result.get('error', 'sub mismatch')}\n"
-                f"      token sub ({alice_sub}) ≠ requested user_id (bob)"
+    for target in ("bob", "charlie"):
+        print(f"  {DIM}requested user_id={target}{RESET}")
+        try:
+            result = await book_as(
+                SERVER_3_URL, {"Authorization": f"Bearer {ALICE_TOKEN}"}, target
             )
-    except Exception as exc:
-        if "401" in str(exc) or "unauthorized" in str(exc).lower():
-            ok(f"rejected at auth layer — 401 Unauthorized")
-        else:
-            print(f"  [!] Connection error: {exc}")
+            if result.get("ok"):
+                s3_outcomes[target] = "ACCEPTED"
+                fail(f"booked $1,500 from {target}'s account — sub binding not enforced!")
+            else:
+                s3_outcomes[target] = "blocked"
+                ok(
+                    f"rejected — {result.get('error', 'sub mismatch')}\n"
+                    f"      token sub ({alice_sub}) ≠ requested user_id ({target})"
+                )
+        except Exception as exc:
+            if "401" in str(exc) or "unauthorized" in str(exc).lower():
+                s3_outcomes[target] = "blocked"
+                ok(f"rejected at auth layer — 401 Unauthorized")
+            else:
+                print(f"  [!] Connection error: {exc}")
+                break
     print()
 
     print(f"{BOLD}{'=' * 62}{RESET}")
     print(f"{BOLD}  VERDICT{RESET}")
     print(f"{'=' * 62}")
     print(f"""
-  User impersonation attack: alice's token used to act as bob.
+  User impersonation attack: alice's token used to act as another user.
+  (Results below are from the calls above, not assumptions.)
 
   Server #1: ACCEPTED  — API key has no user identity at all
-  Server #2: ACCEPTED* — sub binding is opt-in, not structural
-             (* if bob's auth0_sub is not configured in data.py)
-  Server #3: REJECTED  — sub claim in the Auth0 JWT IS the identity;
-             user_id must match it. This check cannot be skipped.
+  Server #2: {fmt_outcomes(s2_outcomes)}
+             Sub binding runs only for users with an auth0_sub mapping.
+  Server #3: {fmt_outcomes(s3_outcomes)}
+             The sub claim in the validated Auth0 JWT is checked on every
+             call, and a user with no mapping cannot be acted on at all.
 
-  The structural difference: in Server #3, the token's sub arrives
-  directly from Auth0 in the validated JWT. There is no session state,
-  no server-side mapping, no way to bypass it without a forged token.
-  In Server #2, the sub lives in FastMCP's session state — a mutable,
-  server-managed layer that a developer must explicitly wire up.
+  Where the sub comes from: in Server #3 it arrives in the signed JWT and
+  is checked statelessly. In Server #2 the FastMCP JWT carries no sub, so
+  the server looks it up from session state and compares it to a mapping
+  the developer must keep complete for every user.
 """)
 
 

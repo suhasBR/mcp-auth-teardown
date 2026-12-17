@@ -8,26 +8,32 @@ directly with Auth0 via OAuth 2.1 + PKCE, then present the resulting JWT.
 This is Auth0's "Auth for MCP" pattern:
   https://auth0.com/ai/docs/mcp/get-started/authorization-for-your-mcp-server
 
-Auth0 tenant setup required (see .env.example for values):
+Auth0 tenant setup required (Auth for MCP):
   1. Settings → Advanced → enable "Resource Parameter Compatibility Profile"
   2. Settings → Advanced → enable "Include Issuer in Authorization Responses"
-  3. Promote your connection to domain-level (for DCR with third-party clients)
+  3. Promote your connection to domain-level (clients are third-party apps)
   4. Applications → APIs → Create API
-       Identifier: http://127.0.0.1:8003/mcp  (must match SERVER_3_PORT)
+       Identifier: http://127.0.0.1:8003/mcp  (must equal the resource URL
+                   logged at startup; Auth0MCPProvider validates aud against it)
        Signing:    RS256
+  5. Settings → Advanced → enable "Client ID Metadata Document Registration"
+     and "Dynamic CIMD Registration" (Early Access). The MCP client then
+     identifies itself with a hosted Client ID Metadata Document (CIMD) and
+     Auth0 registers it on the first authorization request (see setup/README.md)
 
 Why this fixes Server #2's architectural gaps:
   ✓ Server holds NO Auth0 credentials — nothing to steal, no blast radius.
   ✓ The incoming Bearer token IS the Auth0 JWT — sub is on the wire.
     Sub binding is stateless; no session lookup required.
-  ✓ Auth0 validates `aud` cryptographically — Server #2 tokens are rejected
+  ✓ Auth0 stamps `aud` into the signed token and this server checks it against
+    its own resource URL — Server #2 tokens are rejected
     (aud = api://payment-agent-v2 ≠ http://127.0.0.1:8003/mcp).
   ✓ RFC 8693 token exchange produces a delegated downstream token attributed
     to the user's sub. Full audit chain: user → agent → MCP server → downstream.
   ✓ Auth0's audit log records the OAuth events (token issuance, revocation).
 
 Run:
-    cp .env.example .env   # fill in AUTH0_DOMAIN + AUTH0_AUDIENCE_V3
+    cp .env.example .env   # fill in AUTH0_DOMAIN
     pip install -r requirements.txt
     python server.py
 """
@@ -38,8 +44,7 @@ import sys
 import uvicorn
 from dotenv import load_dotenv
 from fastmcp import FastMCP
-from fastmcp.server.auth import RemoteAuthProvider
-from fastmcp.server.auth.providers.jwt import JWTVerifier
+from fastmcp.server.auth.providers.auth0 import Auth0MCPProvider
 from fastmcp.server.dependencies import get_access_token
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
@@ -50,17 +55,17 @@ from data import PAYMENTS, USERS, add_payment, cancel_payment_by_id
 
 load_dotenv()
 
-AUTH0_DOMAIN       = os.getenv("AUTH0_DOMAIN", "")
-AUTH0_AUDIENCE_V3  = os.getenv("AUTH0_AUDIENCE_V3", "")
-DOWNSTREAM_AUD     = os.getenv("DOWNSTREAM_AUDIENCE", "")
-PORT     = int(os.getenv("SERVER_3_PORT", "8003"))
-BASE_URL = f"http://127.0.0.1:{PORT}"
+AUTH0_DOMAIN   = os.getenv("AUTH0_DOMAIN", "")
+DOWNSTREAM_AUD = os.getenv("DOWNSTREAM_AUDIENCE", "")
+PORT           = int(os.getenv("SERVER_3_PORT", "8003"))
+BASE_URL       = f"http://127.0.0.1:{PORT}"
+RESOURCE_URL   = f"{BASE_URL}/mcp"  # the Auth0 API identifier must equal this
 
-if not all([AUTH0_DOMAIN, AUTH0_AUDIENCE_V3]):
+if not AUTH0_DOMAIN:
     sys.exit(
         "Missing required env vars.\n"
         "Copy .env.example → .env and fill in:\n"
-        "  AUTH0_DOMAIN, AUTH0_AUDIENCE_V3"
+        "  AUTH0_DOMAIN"
     )
 
 logging.basicConfig(
@@ -70,20 +75,16 @@ logging.basicConfig(
 )
 log = logging.getLogger("server-3-resourceserver")
 
-# RemoteAuthProvider + JWTVerifier: equivalent to Auth0MCPProvider (which is
-# not yet on PyPI 3.4.4). Holds zero credentials — pure resource server.
-#   JWTVerifier: fetches Auth0's JWKS, validates RS256 sig + iss + aud + exp
-#   RemoteAuthProvider: advertises Auth0 as the AS in OAuth discovery metadata
-#     so MCP clients can find Auth0 and do PKCE/DCR automatically
-verifier = JWTVerifier(
-    jwks_uri=f"https://{AUTH0_DOMAIN}/.well-known/jwks.json",
-    issuer=f"https://{AUTH0_DOMAIN}/",
-    audience=AUTH0_AUDIENCE_V3,
-    algorithm="RS256",
-)
-auth_provider = RemoteAuthProvider(
-    token_verifier=verifier,
-    authorization_servers=[f"https://{AUTH0_DOMAIN}/"],
+# Auth0MCPProvider (FastMCP 4.x): Auth0 is the authorization server and handles
+# client registration (CIMD, with DCR as a fallback). FastMCP only validates
+# tokens, so this server holds zero Auth0 credentials. The provider:
+#   - reads Auth0's JWKS from the OIDC discovery document
+#   - validates the RS256 signature, iss and exp on every request
+#   - binds aud to this server's resource URL (RESOURCE_URL), so a token issued
+#     for any other resource is rejected before a tool runs
+#   - advertises Auth0 as the authorization server in OAuth discovery metadata
+auth_provider = Auth0MCPProvider(
+    config_url=f"https://{AUTH0_DOMAIN}/.well-known/openid-configuration",
     base_url=BASE_URL,
 )
 
@@ -218,7 +219,7 @@ class DemoBearerCapture(BaseHTTPMiddleware):
                 p = token.split(".")[1]
                 p += "=" * (4 - len(p) % 4)
                 aud = _json.loads(_b64.urlsafe_b64decode(p)).get("aud", "")
-                if aud == AUTH0_AUDIENCE_V3:
+                if aud == RESOURCE_URL:
                     log.warning("DEMO | auth0_token=%s", token)
                     _write_token("ALICE_AUTH0_TOKEN", token)
             except Exception:
@@ -230,7 +231,7 @@ if __name__ == "__main__":
     log.info("Server #3 (resource server) starting on %s", BASE_URL)
     log.info("Auth0 domain  : %s", AUTH0_DOMAIN)
     log.info("Downstream aud: %s", DOWNSTREAM_AUD or "(not configured — token exchange skipped)")
-    log.info("Auth0 will validate aud = %s/mcp", BASE_URL)
+    log.info("Validating aud = %s", RESOURCE_URL)
     app = mcp.http_app()
     app.add_middleware(DemoBearerCapture)
     uvicorn.run(app, host="127.0.0.1", port=PORT, log_level="warning")

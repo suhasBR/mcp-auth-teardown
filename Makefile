@@ -40,7 +40,7 @@ capture-tokens:
 	@echo ""
 	cd attacks && python3 00_capture_token.py
 	@echo ""
-	@echo "Step 2/2 — Server #3 PKCE flow (browser will open again)"
+	@echo "Step 2/2 — Server #3 CIMD + PKCE flow (browser will open again)"
 	@echo "           Token saved to tokens.env when complete."
 	@echo ""
 	cd server-3-resourceserver && python3 pkce_client.py

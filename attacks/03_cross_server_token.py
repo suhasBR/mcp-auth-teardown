@@ -13,7 +13,7 @@ What this proves:
     (Server #1 has no JWT at all; Server #2 issues its own JWTs and
     only validates them against its own signing key).
 
-This is the OAuth 2.0 audience restriction (RFC 9396) in practice.
+This is the OAuth 2.0 audience restriction (RFC 8707) in practice.
 
 Run:
   1. Start server-2: cd server-2-proxy && python server.py
@@ -72,7 +72,9 @@ async def try_server(url: str, token: str) -> bool:
     """Returns True if server accepted the token, False if rejected."""
     try:
         http = httpx.AsyncClient(headers={"Authorization": f"Bearer {token}"})
-        async with streamable_http_client(url, http_client=http) as (read, write, _):
+        async with streamable_http_client(url, http_client=http) as _streams:
+            # mcp SDK 1.x yields (read, write, session_id); 2.x yields (read, write)
+            read, write = _streams[0], _streams[1]
             async with ClientSession(read, write) as session:
                 await session.initialize()
                 return True
@@ -142,7 +144,7 @@ async def main():
     - Any server that accepts Bearer tokens would be in scope
     - Multi-tenant deployments collapse into a single blast radius
 
-  Server #3 enforces RFC 9396 audience restriction — each token
+  Server #3 enforces RFC 8707 audience restriction — each token
   is bound to exactly one resource server at issuance time.
   Auth0 embeds the aud claim; the server validates it against its
   own resource URL (http://127.0.0.1:8003/mcp). No match = 401.
