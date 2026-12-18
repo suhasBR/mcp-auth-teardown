@@ -21,8 +21,8 @@ They have different threat models, different blast radii, and different answers 
 | Server | Auth pattern | One-line verdict |
 |--------|-------------|-----------------|
 | `server-1-apikey/` | Static hardcoded API key | One leak = unlimited impersonation of any user, forever |
-| `server-2-proxy/` | FastMCP auth-proxy (M2M) | Server holds the credential; audit log loses the user |
-| `server-3-resourceserver/` | Auth0 resource server (Auth for MCP, CIMD) + RFC 8693 | No credentials on the server; every action attributed to a human |
+| `server-2-proxy/` | FastMCP auth-proxy (OAuth proxy, user sign-in) | Server holds the credential; audit log loses the user |
+| `server-3-resourceserver/` | Auth0 resource server (Auth for MCP, CIMD) + RFC 8693 | No credentials for validating inbound tokens; every action attributed to a human |
 
 ## Use case
 
@@ -68,14 +68,10 @@ Expected output:
 
 ## Auth0 setup (for Server #2 and #3)
 
-```bash
-cp .env.example .env
-# Fill in AUTH0_DOMAIN, AUTH0_MGMT_CLIENT_ID, AUTH0_MGMT_CLIENT_SECRET
-
-cd setup
-pip install auth0-python python-dotenv
-python provision_auth0.py   # creates Auth0 apps/APIs, writes IDs back to .env
-```
+There's no provisioning script — the Auth0 apps, APIs, and CIMD client are created
+manually in the dashboard. See `setup/README.md` for the full steps (app types,
+API identifiers, CIMD registration), and `setup/inspect_tenant.py` for a read-only
+check of what's already configured on your tenant.
 
 Then follow the individual server READMEs.
 
@@ -92,15 +88,15 @@ Then follow the individual server READMEs.
 │   ├── data.py                    # Dummy payment data (alice, bob, charlie)
 │   ├── requirements.txt
 │   └── .env.example
-├── server-2-proxy/                # FastMCP auth-proxy with Auth0 M2M
-│   └── README.md                  # (implementation: author)
+├── server-2-proxy/                # FastMCP Auth0Provider — OAuth proxy, user sign-in
+│   └── README.md
 ├── server-3-resourceserver/       # Auth0 resource server (Auth for MCP, CIMD) + RFC 8693
-│   └── README.md                  # (implementation: author)
+│   └── README.md
 ├── attacks/                       # Misbehaving clients — the blog post's evidence
-│   ├── 01_leaked_key_replay.py    # ← Working now
-│   ├── 02_token_replay.py         # Stub — after server-2
-│   ├── 03_cross_server_token.py   # Stub — after server-3 (audience mismatch)
-│   ├── 04_user_impersonation.py   # sub vs user_id binding bypass
+│   ├── 01_leaked_key_replay.py    # Server #1 — leaked static key
+│   ├── 02_token_replay.py         # Server #2 — captured-token replay
+│   ├── 03_cross_server_token.py   # Server #3 — audience mismatch
+│   ├── 04_user_impersonation.py   # sub vs user_id binding bypass, all 3 servers
 │   ├── requirements.txt
 │   └── README.md
 ├── setup/                         # Auth0 provisioning
@@ -115,15 +111,15 @@ Then follow the individual server READMEs.
 
 **Server #1 (API key):**
 ```
-AUDIT | action=book_payment | user_id=alice | amount=9999.00 | to='Attacker LLC' | auth=api_key
+AUDIT | action=book_payment | user_id=alice | amount=9999.00 | to='Attacker LLC' | payment_id=pay_042 | auth=api_key
 ```
 *Who authorized this? Unknown. Which agent? Unknown. On whose behalf? Self-reported by the caller.*
 
 **Server #3 (resource server + token exchange):**
 ```
-AUDIT | action=book_payment | sub=auth0|alice123 | user_id=alice | amount=250.00 | to='Landlord Corp.' | agent_session=sess_abc | token_exchange=downstream_pay_api | auth=jwt
+AUDIT | action=book_payment | sub=auth0|alice123 | user_id=alice | amount=250.00 | to='Landlord Corp.' | payment_id=pay_042 | token_exchange=ok | auth=resource_server
 ```
-*User identity from the signed token. Agent session tracked. Downstream call scoped and attributed.*
+*User identity from the signed token, not a caller-supplied field. `token_exchange` records whether the RFC 8693 exchange to a downstream API succeeded (`ok`), was skipped (no downstream configured), or failed.*
 
 ---
 
@@ -132,8 +128,8 @@ AUDIT | action=book_payment | sub=auth0|alice123 | user_id=alice | amount=250.00
 See `docs/threat-model.md` for the full breakdown. Short version:
 
 - **Server #1 blast radius:** unlimited (one key = all users, all tools, forever)
-- **Server #2 blast radius:** bounded by M2M scope, but MCP server holds a secret that can issue tokens
-- **Server #3 blast radius:** minimal — server holds no credentials, tokens are scoped, attributed, and short-lived
+- **Server #2 blast radius:** bounded by the configured OAuth scopes, but MCP server holds a secret that can issue tokens
+- **Server #3 blast radius:** minimal — server holds no credentials for *validating* inbound tokens (Auth0 does that via JWKS); tokens are scoped, attributed, and short-lived. The server does authenticate to Auth0 as a client for the outbound RFC 8693 exchange — that's a narrower, separate credential, not "zero credentials" end to end.
 
 ---
 

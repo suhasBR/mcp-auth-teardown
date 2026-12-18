@@ -7,7 +7,7 @@ Server #2 and Server #3. Server #1 needs nothing here.
 
 | Resource | Used by | Notes |
 |----------|---------|-------|
-| M2M Application: `mcp-payment-agent-proxy` | Server #2 | Holds client secret for auth-proxy pattern |
+| Regular Web App: `mcp-payment-agent-proxy` | Server #2 | Confidential client (holds a secret) for the OAuth-proxy, user-sign-in pattern — not M2M/client-credentials |
 | API: `api://payment-agent-v2` | Server #2 | Identifier + scopes for the proxy server |
 | API: `http://127.0.0.1:8003/mcp` | Server #3 | Identifier must equal Server #3's resource URL; scopes below |
 | CIMD client: your hosted `client.json` | Server #3 client | Registered through Auth for MCP; see "Register the Server #3 client with CIMD" below |
