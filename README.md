@@ -4,8 +4,6 @@
 
 A runnable reference repo with working attack scripts that prove the differences. Auth0 throughout.
 
-> **[VIDEO PLACEHOLDER]** — 3-5 min walkthrough of all three servers + attacks running. Embed here after recording.
-
 ---
 
 ## The design tension this repo is actually about
