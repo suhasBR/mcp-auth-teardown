@@ -56,23 +56,17 @@ Notes:
 - Verify with `GET /api/v2/clients?external_client_id=<your URL>`. A dynamically
   registered client shows `external_metadata_created_by: client`.
 
-## TODO (author writes or reviews)
+## Inspecting an existing tenant
 
-`provision_auth0.py` — Python script using the Auth0 Management API to create
-all of the above. Use `AUTH0_DOMAIN`, `AUTH0_MGMT_CLIENT_ID`, and
-`AUTH0_MGMT_CLIENT_SECRET` from your `.env`.
-
-Alternatively: Terraform using the `auth0` provider (cleaner for repeatability).
-
-## Quickstart (once script is implemented)
+`inspect_tenant.py` is a read-only helper that checks what's already configured
+(CIMD/resource-parameter flags, APIs, connections, rules, applications) using
+`AUTH0_DOMAIN`, `AUTH0_MGMT_CLIENT_ID`, and `AUTH0_MGMT_CLIENT_SECRET` from
+your `.env`. It makes no changes.
 
 ```bash
 cd setup
-pip install auth0-python python-dotenv
+pip install httpx python-dotenv
 cp ../.env.example ../.env
 # Fill in AUTH0_DOMAIN, AUTH0_MGMT_CLIENT_ID, AUTH0_MGMT_CLIENT_SECRET
-python provision_auth0.py
+python inspect_tenant.py
 ```
-
-The script should print the generated client IDs and API identifiers,
-then write them into `../.env` automatically.

@@ -25,13 +25,6 @@ RFC 8693 token exchange solves this cleanly:
 
 This is what enterprise security reviews approve.
 
-## TODO (author writes)
-
-- JWT validation middleware (verify `iss`, `aud`, `exp`, `scope`)
-- `sub` ↔ `user_id` binding check in each tool (prevents confused-deputy)
-- RFC 8693 token exchange call to Auth0 (on-behalf-of flow)
-- The PKCE client (or doc that the agent host runs it — clarify the boundary)
-
 ## Auth0 resources needed
 
 - Auth for MCP enabled, with the Resource Parameter Compatibility Profile turned on (Settings → Advanced)
@@ -40,14 +33,15 @@ This is what enterprise security reviews approve.
 - Client: registered with a CIMD document you host and a tenant admin approves (see `../setup/README.md`)
 - Token exchange enabled on the Auth0 tenant (Enterprise feature or Actions workaround)
 
-## Files to create
+## Files
 
 ```
 server-3-resourceserver/
-├── server.py          # FastMCP server — no Auth0 creds held here (YOU wire)
-├── auth.py            # JWT validation + sub binding (YOU write — interview-defensible)
-├── token_exchange.py  # RFC 8693 on-behalf-of flow (YOU write)
-├── data.py            # Symlink or copy from server-1-apikey/data.py
+├── server.py          # FastMCP server — no Auth0 creds held here, Auth0MCPProvider
+├── auth.py            # sub ↔ user_id binding check
+├── token_exchange.py  # RFC 8693 on-behalf-of flow
+├── pkce_client.py      # Token-capture helper for local testing
+├── data.py            # Dummy payment data (alice, bob, charlie)
 ├── requirements.txt
 └── .env.example
 ```

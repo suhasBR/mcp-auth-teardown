@@ -44,7 +44,7 @@ that underpins the blog post.
 
 **Controls available:**
 - Short token TTL (reduces replay window)
-- Scope limitation (minimize what the M2M client is authorized for)
+- Scope limitation (minimize what the proxy's client credential is authorized for)
 - Refresh token rotation with reuse detection (Auth0 feature)
 - Client secret rotation
 

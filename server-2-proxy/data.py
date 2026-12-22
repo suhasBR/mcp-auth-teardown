@@ -8,7 +8,7 @@ USERS: dict[str, dict] = {
     # Find it by decoding any Auth0 JWT for that user, or from the Auth0 dashboard
     # (Users → select user → user_id field). Format: "auth0|<hex>".
     # Leave blank ("") to disable sub binding for that user during development.
-    "alice":   {"name": "Alice Chen",    "account": "ACC-001", "balance": 5000.00,  "auth0_sub": "auth0|69babdf573424c2fb4e7eb58"},
+    "alice":   {"name": "Alice Chen",    "account": "ACC-001", "balance": 5000.00,  "auth0_sub": "auth0|alice_placeholder"},
     "bob":     {"name": "Bob Ramos",     "account": "ACC-002", "balance": 3200.50,  "auth0_sub": "auth0|bob_placeholder"},
     "charlie": {"name": "Charlie Kim",   "account": "ACC-003", "balance": 12000.00, "auth0_sub": ""},
 }

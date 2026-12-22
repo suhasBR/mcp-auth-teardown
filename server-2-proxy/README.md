@@ -4,46 +4,40 @@
 
 ## What this server does
 
-Acts as an OAuth 2.0 client on behalf of the AI agent. The MCP server itself
-fetches tokens from Auth0 using a confidential M2M client credential, then
-forwards them (or uses them directly) when calling downstream services.
+FastMCP's `Auth0Provider` acts as an OAuth proxy: it holds a confidential Auth0
+application credential and bridges the OIDC/PKCE sign-in flow between MCP
+clients and Auth0. Users still sign in and consent; FastMCP then issues its
+own short-lived JWTs to clients rather than forwarding Auth0's.
 
 ## The design tension (this is the centerpiece of the blog post)
 
 FastMCP's auth-proxy pattern is popular because it's easy: the MCP server
 handles Auth0 interaction so the agent host doesn't have to. But this means:
 
-1. The MCP server holds a long-lived client secret (M2M credential)
-2. The token is issued to the *server*, not to the *user* — there is no
-   delegated identity in the standard PKCE sense
-3. If the MCP server is compromised, the attacker inherits a token with
-   broad scopes and no user binding
-4. Audit logs show "server called API" — not "alice asked agent to call API"
-
-## TODO (author writes)
-
-This is where **you** implement:
-- Auth0 M2M client credential flow (`client_credentials` grant)
-- Token validation middleware (JWT verification against Auth0 JWKS)
-- The FastMCP auth-proxy pattern (server fetches token, attaches to outbound calls)
-
-FastMCP has built-in OAuth support — wire it to your Auth0 tenant.
-
-## Files to create
-
-```
-server-2-proxy/
-├── server.py          # FastMCP server + Auth0 auth-proxy wiring (YOU write)
-├── auth.py            # Auth0 token validation (YOU write — interview-defensible)
-├── data.py            # Symlink or copy from server-1-apikey/data.py
-├── requirements.txt
-└── .env.example
-```
+1. The MCP server holds a long-lived client secret — server compromise means
+   the attacker can impersonate the Auth0 application itself
+2. FastMCP issues its own JWTs (HS256, no `sub` on the wire) — user identity
+   is only available via server-side session state, not the token itself
+3. `sub` ↔ `user_id` binding (`server.py`'s `_check_sub()`) only works for
+   users with a configured mapping — an unmapped user is warned, not blocked
+4. Auth0's own audit log shows "application authorized" — it does not record
+   individual tool calls or their parameters; that trail lives only here
 
 ## Auth0 resources needed
 
-- Application: Machine-to-Machine (server-2-proxy)
+- Application: Regular Web App (confidential client — holds a secret, used
+  for the OAuth-proxy/PKCE sign-in flow, not machine-to-machine)
 - API: `api://payment-agent-v2` (or your preferred identifier)
 - Scopes: `payments:read`, `payments:write`, `payments:cancel`
 
-Run `setup/provision_auth0.py` to create these (after you implement it).
+See `../setup/README.md` for the manual setup steps.
+
+## Files
+
+```
+server-2-proxy/
+├── server.py          # FastMCP server, Auth0Provider wiring, tools, sub binding
+├── data.py            # Dummy payment data (alice, bob, charlie)
+├── requirements.txt
+└── .env.example
+```
